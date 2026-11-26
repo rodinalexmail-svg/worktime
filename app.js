@@ -352,7 +352,7 @@
       <div class="chips" style="margin-top:8px"><button class="chip${exp.fmt === 'png' ? ' on' : ''}" data-fmt="png">${t.image}</button><button class="chip${exp.fmt === 'csv' ? ' on' : ''}" data-fmt="csv">${t.csv}</button></div>
       <button class="btn pri wide" data-act="make">${t.make}</button>${out}</div>
       <div class="sec"><h3>${t.backup}</h3><div class="chips"><button class="chip" data-act="backup">${t.exportData}</button><button class="chip${exp.imp ? ' on' : ''}" data-act="importOpen">${t.importData}</button></div>
-      ${exp.imp ? `<p class="hint">${t.importHint}</p><input type="file" id="imFile" accept="application/json,.json" style="margin-top:8px">
+      ${exp.imp ? `<p class="hint">${t.importHint}</p><input type="file" id="imFile" style="margin-top:8px"><p class="hint" id="imInfo"></p>
         <textarea id="imTxt" rows="4" style="margin-top:8px;font-size:12px" placeholder="{ ... }"></textarea>
         <div class="chips" style="margin-top:8px"><button class="chip" data-act="imMerge">${t.merge}</button><button class="chip" data-act="imReplace">${t.replace}</button></div>` : ''}</div>
       <div class="acts"><button class="btn pri" data-act="close">${t.close}</button></div>`, 'exp');
@@ -491,7 +491,13 @@
 
   $('modal').addEventListener('change', ev => {
     const el = ev.target, s = S();
-    if (el.id === 'imFile' && el.files[0]) { el.files[0].text().then(txt => { $('imTxt').value = txt; }); return; }
+    if (el.id === 'imFile' && el.files[0]) {
+      const f = el.files[0], rd = new FileReader();
+      rd.onload = () => { $('imTxt').value = String(rd.result || ''); $('imInfo').textContent = f.name + ' — ' + f.size + ' B' + (f.size ? '' : ' · ' + L().importEmpty); };
+      rd.onerror = () => { $('imInfo').textContent = L().importErr; };
+      rd.readAsText(f);
+      return;
+    }
     if (sheetKind !== 'settings') return;
     if (el.dataset.x) { s.extras[el.dataset.x] = el.checked; }
     else if (el.dataset.r) {
@@ -507,12 +513,17 @@
   });
 
   function doImport(add) {
+    let txt = String($('imTxt').value || '').replace(/^\uFEFF/, '').trim();
+    if (!txt) { toast(L().importEmpty); return; }
+    const a = txt.indexOf('{'), b = txt.lastIndexOf('}');
+    if (a > 0 || (b > -1 && b < txt.length - 1)) txt = txt.slice(a, b + 1); // лишний текст вокруг JSON
     try {
-      const data = JSON.parse($('imTxt').value);
+      let data;
+      try { data = JSON.parse(txt); } catch (e1) { data = JSON.parse(txt.replace(/[\u201C\u201D\u201E]/g, '"')); } // «умные» кавычки после мессенджеров
       if (!data || typeof data !== 'object' || !data.entries || typeof data.entries !== 'object') throw new Error('bad');
       if (add) Object.assign(D.entries, data.entries); else D = normalize(data);
       exp.imp = false; persist(); closeSheet(); render(); toast(L().importOk);
-    } catch (e) { toast(L().importErr); }
+    } catch (e) { toast(L().importErr + ' (' + txt.length + ' ' + L().chars + ')'); }
   }
 
   if (!Store.load() && !Store.available) showWarn();
