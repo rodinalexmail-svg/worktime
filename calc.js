@@ -20,6 +20,7 @@
 
   // Активные смены дня с учётом настройки «раздельные смены»
   function activeShifts(e, s) {
+    if (e.mode === 'fixed' && e.fixed) return [[e.fixed.kind === 'day' ? 'day' : 'night', e.fixed]];
     const out = [];
     const sh = e.shifts || {};
     if (!s.shiftsEnabled) { if (sh.day) out.push(['day', sh.day]); return out; }
@@ -28,13 +29,19 @@
   }
 
   function entryCalc(e, s) {
-    const r = { dayH: 0, dayOt: 0, nightH: 0, nightOt: 0, base: 0, otPay: 0, bonus: 0, earned: 0, deduct: 0 };
+    const r = { shifts: 0, dayH: 0, dayOt: 0, nightH: 0, nightOt: 0, base: 0, otPay: 0, bonus: 0, earned: 0, deduct: 0 };
     if (!e) return r;
     const fx = fxOf(e, s);
-    if (e.type === 'work') {
+    if (e.type === 'work' && e.mode === 'fixed' && e.fixed) {
+      // постоянная смена: кол-во смен × шаблон, сохранённый в самом дне
+      const f = e.fixed, n = num(f.n), o = num(f.ot), k = f.kind === 'day' ? 'day' : 'night';
+      r.shifts += n; r[k + 'H'] += n * num(f.h); r[k + 'Ot'] += o;
+      r.base += n * num(f.pay); r.otPay += o * num(f.otRate);
+    } else if (e.type === 'work') {
       for (const [k, sh] of activeShifts(e, s)) {
         const h = num(sh.h), o = num(sh.ot);
         r[k + 'H'] += h; r[k + 'Ot'] += o;
+        if (h || o) r.shifts += 1;
         r.base += h * num(sh.rate);
         r.otPay += o * num(sh.otRate);
       }
@@ -50,11 +57,11 @@
   }
 
   function monthCalc(entries, y, m, s) {
-    const t = { dayH: 0, dayOt: 0, nightH: 0, nightOt: 0, earned: 0, deduct: 0, tax: 0, total: 0 };
+    const t = { shifts: 0, dayH: 0, dayOt: 0, nightH: 0, nightOt: 0, earned: 0, deduct: 0, tax: 0, total: 0 };
     const days = new Date(y, m + 1, 0).getDate();
     for (let d = 1; d <= days; d++) {
       const r = entryCalc(entries[key(y, m, d)], s);
-      t.dayH += r.dayH; t.dayOt += r.dayOt; t.nightH += r.nightH; t.nightOt += r.nightOt;
+      t.shifts += r.shifts; t.dayH += r.dayH; t.dayOt += r.dayOt; t.nightH += r.nightH; t.nightOt += r.nightOt;
       t.earned += r.earned; t.deduct += r.deduct;
     }
     if (s.taxEnabled) t.tax = t.earned * num(s.taxPercent) / 100; // налог — с «Заработано» за месяц
@@ -67,6 +74,7 @@
     if (!e) return false;
     if (e.type && e.type !== 'work') return true;
     if (e.comment || e.color) return true;
+    if (e.mode === 'fixed' && e.fixed) return !!(num(e.fixed.n) || num(e.fixed.ot)) || Object.values(e.extras || {}).some(v => num(v));
     if (Object.values(e.extras || {}).some(v => num(v))) return true;
     return Object.values(e.shifts || {}).some(sh => sh && (num(sh.h) || num(sh.ot)));
   }

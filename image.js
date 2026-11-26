@@ -90,7 +90,7 @@
       txt(x, lab, cx + (ic ? 6 : 0), yy, 24, 600, MUTE, 'center');
       txt(x, val, cx, yy + 50, 40, 800, color, 'center');
     });
-    col(s.shiftsEnabled ? [[L.night, hp(t.nightH, t.nightOt), POS, 'moon'], [L.day, hp(t.dayH, t.dayOt), POS, 'sun']] : [[L.hours, hp(t.dayH, t.dayOt), POS]], y + 52);
+    col((s.fixedEnabled ? [[L.shiftsN, fmt(t.shifts), POS]] : []).concat(s.shiftsEnabled ? [[L.night, hp(t.nightH, t.nightOt), POS, 'moon'], [L.day, hp(t.dayH, t.dayOt), POS, 'sun']] : [[L.hours, hp(t.dayH + t.nightH, t.dayOt + t.nightOt), POS]]), y + 52);
     x.fillStyle = 'rgba(15,23,38,.08)'; x.fillRect(P + 24, y + 124, inner - 48, 2);
     col([[L.earned, fmt(t.earned), NEG], [L.deductions, fmt(t.deduct), INK], [L.total, fmt(t.total), t.total < 0 ? NEG : POS]], y + 170);
     y += hSum + 24;
@@ -123,7 +123,8 @@
             if (on.includes('day')) { sun(x, cx + 18, iy, 9); iy += 24; }
             if (on.includes('night')) moon(x, cx + 18, iy, 9);
             const hh = r.dayH + r.nightH, oo = r.dayOt + r.nightOt;
-            if (hh || oo) lines.push([hp(hh, oo) + ' ' + L.h, 500]);
+            if (e.mode === 'fixed') lines.push([fmt(r.shifts) + ' ' + L.shShort, 500]);
+            else if (hh || oo) lines.push([hp(hh, oo) + ' ' + L.h, 500]);
           } else lines.push([e.type === 'sick' ? L.sickShort : L.vacShort, 600]);
           if (r.base || r.otPay) lines.push([r.otPay ? fmt(r.base, 0) + '+' + fmt(r.otPay, 0) : fmt(r.base), 800]);
           if (e.comment) { x.beginPath(); x.moveTo(cx + cw - 26, cy); x.lineTo(cx + cw - 10, cy); x.quadraticCurveTo(cx + cw, cy, cx + cw, cy + 10); x.lineTo(cx + cw, cy + 26); x.closePath(); x.fillStyle = '#ff4d7d'; x.fill(); }

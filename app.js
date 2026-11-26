@@ -10,6 +10,7 @@
     extras: { advance: true, bonus: true, fine: true, fuel: true, other: true },
     currencyEnabled: false, mainCurrency: 'EUR', otherCurrency: 'RUB', defaultRate: 1,
     taxEnabled: false, taxPercent: 0, holidaySet: 'DE-BY',
+    fixedEnabled: false, fixed: { kind: 'night', h: '', pay: '', otRate: '' },
     colors: { work: '#42a5f5', vacation: '#66bb6a', sick: '#ab47bc' }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -57,16 +58,16 @@
   /* ---------- главный экран ---------- */
   function render() {
     document.documentElement.lang = S().lang;
-    $('ttl').textContent = L().title; document.title = L().title;
+    $('ttl').textContent = L().titleShort; document.title = L().title;
     renderSum(); renderTabs(); renderGrid(); renderLog();
   }
 
   function renderSum() {
     const r = C.monthCalc(D.entries, cur.y, cur.m, S()), t = L();
-    const hrs = S().shiftsEnabled
+    const hrs = (S().fixedEnabled ? `<div><small>${t.shiftsN}</small><b>${fmt(r.shifts)}</b></div>` : '') + (S().shiftsEnabled
       ? `<div><small>${icon('moon', 'ic')}${t.night}</small><b>${hp(r.nightH, r.nightOt)}</b></div>
          <div><small>${icon('sun', 'ic')}${t.day}</small><b>${hp(r.dayH, r.dayOt)}</b></div>`
-      : `<div><small>${t.hours}</small><b>${hp(r.dayH, r.dayOt)}</b></div>`;
+      : `<div><small>${t.hours}</small><b>${hp(r.dayH + r.nightH, r.dayOt + r.nightOt)}</b></div>`);
     $('sum').innerHTML = `<div class="row h">${hrs}</div>
       <div class="row">
         <div class="e"><small>${t.earned}</small><b>${fmt(r.earned)}</b></div>
@@ -116,7 +117,8 @@
             if (on.length) inner += '<span class="sh">' + (on.includes('day') ? ICON.sun : '') + (on.includes('night') ? ICON.moon : '') + '</span>';
           }
           const hh = r.dayH + r.nightH, oo = r.dayOt + r.nightOt;
-          if (hh || oo) l1 = hp(hh, oo) + ' ' + t.h;
+          if (e.mode === 'fixed') l1 = fmt(r.shifts) + ' ' + t.shShort;
+          else if (hh || oo) l1 = hp(hh, oo) + ' ' + t.h;
         } else l1 = type === 'sick' ? t.sickShort : t.vacShort;
         if (r.base || r.otPay) l2 = r.otPay ? fmt(r.base, 0) + '+' + fmt(r.otPay, 0) : fmt(r.base);
         if (e.comment) inner += '<span class="cm"></span>';
@@ -159,7 +161,10 @@
   function blankEntry() {
     const on = D.last.shiftsOn || { day: true, night: false };
     const sh = k => Object.assign({ on: !!on[k], h: '', ot: '' }, lastRates(k));
-    return { type: 'work', shifts: { day: sh('day'), night: sh('night') }, extras: {}, color: '', pay: '', cur: { code: S().mainCurrency, rate: '' }, comment: '' };
+    const fx = S().fixed;
+    return { type: 'work', mode: S().fixedEnabled ? 'fixed' : 'manual',
+      fixed: { n: 1, kind: fx.kind, h: fx.h, pay: fx.pay, ot: '', otRate: fx.otRate || lastRates(fx.kind).otRate },
+      shifts: { day: sh('day'), night: sh('night') }, extras: {}, color: '', pay: '', cur: { code: S().mainCurrency, rate: '' }, comment: '' };
   }
   function openDay(k) {
     draftKey = k;
@@ -172,6 +177,7 @@
       if (!e.shifts[s].otRate) e.shifts[s].otRate = base.shifts[s].otRate;
     }
     e.extras = e.extras || {}; e.cur = e.cur || base.cur;
+    e.mode = e.mode || 'manual'; e.fixed = e.fixed || base.fixed;
     if (!S().shiftsEnabled) e.shifts.day.on = true;
     draft = e; drawCard();
   }
@@ -182,14 +188,25 @@
     const t = L(), s = S(), e = draft, { y, m, d } = parseKey(draftKey);
     const hol = Holidays.get(y, m, d, s.holidaySet, s.lang);
     let h = `<div class="date">${esc(longDate(y, m, d))}${hol ? `<div class="hint" style="text-align:center">${esc(hol)}</div>` : ''}</div>`;
-    if (s.shiftsEnabled && e.type === 'work') {
+    if (s.shiftsEnabled && e.type === 'work' && e.mode !== 'fixed') {
       h += `<div class="sec"><h3>${t.shift}</h3><div class="chips">
         <button class="chip${e.shifts.day.on ? ' on' : ''}" data-shift="day" aria-pressed="${e.shifts.day.on}">${ICON.sun}${t.dayShift}</button>
         <button class="chip${e.shifts.night.on ? ' on' : ''}" data-shift="night" aria-pressed="${e.shifts.night.on}">${ICON.moon}${t.nightShift}</button></div></div>`;
     }
     h += `<div class="sec"><h3>${t.dayType}</h3><div class="chips">` +
       ['work', 'vacation', 'sick'].map(k => `<button class="chip${e.type === k ? ' on' : ''}" data-type="${k}">${t[k]}</button>`).join('') + '</div>';
-    if (e.type === 'work') {
+    const fixedMode = e.type === 'work' && e.mode === 'fixed';
+    if (s.fixedEnabled && e.type === 'work') {
+      h += `<div class="chips" style="margin-top:10px"><button class="chip${fixedMode ? ' on' : ''}" data-mode="fixed">${t.fixedShift}</button><button class="chip${!fixedMode ? ' on' : ''}" data-mode="manual">${t.manual}</button></div>`;
+    }
+    if (fixedMode) {
+      const f = e.fixed, n = C.num(f.n), ready = C.num(f.h) || C.num(f.pay);
+      h += `<div class="blk"><p class="t">${ICON[f.kind === 'day' ? 'sun' : 'moon']}${f.kind === 'day' ? t.dayShift : t.nightShift} · ${t.shiftsN}</p>
+        <div class="stepper"><button data-step="-1" aria-label="-1">−</button><b>${fmt(n)}</b><button data-step="1" aria-label="+1">+</button></div>
+        <p class="hint" style="text-align:center">${ready ? `${fmt(n)} × ${fmt(C.num(f.h))} ${t.h} = ${fmt(n * C.num(f.h))} ${t.h} · ${fmt(n * C.num(f.pay))}` : esc(t.setFixedHint)}</p>
+        <div class="two" style="margin-top:8px">${field('fixed.ot', t.overtime, f.ot)}${field('fixed.otRate', t.otRate, f.otRate)}</div>
+        <details class="ed"${e.editOpen ? ' open' : ''}><summary>${t.editThisDay}</summary><div class="two">${field('fixed.h', t.perShiftH, f.h)}${field('fixed.pay', t.perShiftPay, f.pay)}</div></details></div>`;
+    } else if (e.type === 'work') {
       const list = s.shiftsEnabled ? ['day', 'night'].filter(k => e.shifts[k].on) : ['day'];
       for (const k of list) {
         const sh = e.shifts[k];
@@ -238,7 +255,8 @@
     else if (e.cur && !C.num(e.cur.rate)) e.cur.rate = String(s.defaultRate);
     if (C.hasData(e)) {
       D.entries[draftKey] = e;
-      if (e.type === 'work') {
+      delete e.editOpen;
+      if (e.type === 'work' && e.mode !== 'fixed') {
         D.last.rates = D.last.rates || {};
         for (const [k, sh] of C.activeShifts(e, s)) D.last.rates[k] = { rate: sh.rate, otRate: sh.otRate };
         if (s.shiftsEnabled) D.last.shiftsOn = { day: !!e.shifts.day.on, night: !!e.shifts.night.on };
@@ -257,6 +275,12 @@
       ${tg('shiftsEnabled', t.splitShifts, s.shiftsEnabled)}
       ${tg('showLog', t.showLog, s.showLog)}
       ${sel('holidaySet', t.holidays, Holidays.SETS.map(k => [k, t.hol[k]]), s.holidaySet)}</div>
+      <div class="sec"><h3>${t.fixedShift}</h3>${tg('fixedEnabled', t.fixedShift, s.fixedEnabled)}
+      ${s.fixedEnabled ? `<label class="set"><span>${t.shiftKind}</span><select data-f="kind"><option value="night" ${s.fixed.kind !== 'day' ? 'selected' : ''}>${t.nightShift}</option><option value="day" ${s.fixed.kind === 'day' ? 'selected' : ''}>${t.dayShift}</option></select></label>
+        <label class="set"><span>${t.perShiftH}</span><input type="number" step="any" min="0" data-f="h" value="${esc(s.fixed.h)}"></label>
+        <label class="set"><span>${t.perShiftPay}</span><input type="number" step="any" min="0" data-f="pay" value="${esc(s.fixed.pay)}"></label>
+        <label class="set"><span>${t.otRate}</span><input type="number" step="any" min="0" data-f="otRate" value="${esc(s.fixed.otRate)}"></label>
+        <p class="hint">${t.fixedNote}</p>` : ''}</div>
       <div class="sec"><h3>${t.extrasFields}</h3>${C.EXTRA_KEYS.map(k => tg(k, t[k], s.extras[k], 'data-x')).join('')}</div>
       <div class="sec"><h3>${t.currency}</h3>${tg('currencyEnabled', t.currencySection, s.currencyEnabled)}
       ${s.currencyEnabled ? sel('mainCurrency', t.mainCur, CURS.map(c => [c, c]), s.mainCurrency) + sel('otherCurrency', t.otherCur, CURS.map(c => [c, c]), s.otherCurrency) +
@@ -363,12 +387,19 @@
   /* ---------- общий лист ---------- */
   let sheetKind = null;
   function openSheet(html, kind) {
+    if (!sheetKind) { try { history.pushState({ sheet: 1 }, ''); } catch (e) { /* без истории */ } }
     const keepScroll = sheetKind === kind ? (document.querySelector('#modal .sheet') || {}).scrollTop : 0;
     sheetKind = kind;
     $('modal').innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet glass" role="dialog" aria-modal="true">${html}</div></div>`;
     const sh = document.querySelector('#modal .sheet'); if (sh && keepScroll) sh.scrollTop = keepScroll;
   }
-  function closeSheet() { $('modal').innerHTML = ''; sheetKind = null; draft = null; }
+  function closeSheet(fromPop) {
+    const was = sheetKind;
+    $('modal').innerHTML = ''; sheetKind = null; draft = null;
+    if (!fromPop && was && history.state && history.state.sheet) { try { history.back(); } catch (e) { /* без истории */ } }
+  }
+  // системная кнопка «Назад» закрывает открытый лист, а не приложение
+  window.addEventListener('popstate', () => { if (sheetKind) closeSheet(true); });
 
   /* ---------- события ---------- */
   $('tabs').addEventListener('click', ev => {
@@ -383,7 +414,7 @@
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && sheetKind) closeSheet(); });
 
   $('modal').addEventListener('click', ev => {
-    const el = ev.target.closest('[data-act],[data-shift],[data-type],[data-color],[data-cur],[data-ct],[data-yr],[data-kind],[data-nav],[data-fmt],tr[data-m]');
+    const el = ev.target.closest('[data-act],[data-shift],[data-type],[data-color],[data-cur],[data-ct],[data-yr],[data-mode],[data-step],[data-kind],[data-nav],[data-fmt],tr[data-m]');
     if (!el) return;
     const a = el.dataset.act;
     if (a === 'scrim') { if (ev.target === el) closeSheet(); return; }
@@ -392,6 +423,8 @@
       readForm();
       if (el.dataset.shift) { const sh = draft.shifts[el.dataset.shift]; sh.on = !sh.on; return drawCard(); }
       if (el.dataset.type) { draft.type = el.dataset.type; return drawCard(); }
+      if (el.dataset.mode) { draft.mode = el.dataset.mode; return drawCard(); }
+      if (el.dataset.step) { const d = document.querySelector('#modal details.ed'); draft.editOpen = !!(d && d.open); draft.fixed.n = Math.max(0, C.num(draft.fixed.n) + +el.dataset.step); return drawCard(); }
       if ('color' in el.dataset) { draft.color = el.dataset.color; return drawCard(); }
       if (el.dataset.cur) { draft.cur = { code: el.dataset.cur, rate: draft.cur.rate || '' }; return drawCard(); }
       if (a === 'clear') {
@@ -428,6 +461,7 @@
     if (el.id === 'imFile' && el.files[0]) { el.files[0].text().then(txt => { $('imTxt').value = txt; }); return; }
     if (sheetKind !== 'settings') return;
     if (el.dataset.x) { s.extras[el.dataset.x] = el.checked; }
+    else if (el.dataset.f) { s.fixed[el.dataset.f] = el.dataset.f === 'kind' ? el.value : el.value.trim(); }
     else if (el.dataset.s) {
       const k = el.dataset.s;
       s[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? C.num(el.value) : el.value;
