@@ -11,6 +11,7 @@
     currencyEnabled: false, mainCurrency: 'EUR', otherCurrency: 'RUB', defaultRate: 1,
     taxEnabled: false, taxPercent: 0, holidaySet: 'DE-BY',
     fixedEnabled: false, fixed: { kind: 'night', h: '', pay: '', otRate: '' },
+    remind: { on: false, time: '06:00', days: [1, 2, 3, 4, 5, 6, 0] },
     colors: { work: '#42a5f5', vacation: '#66bb6a', sick: '#ab47bc' }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -47,7 +48,28 @@
   const longDate = (y, m, d) => new Intl.DateTimeFormat(loc(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(y, m, d)).replace(/\s?г\.$/, '');
   const parseKey = k => { const [y, m, d] = k.split('-').map(Number); return { y, m: m - 1, d }; };
 
-  function persist() { if (!Store.save(D)) showWarn(); }
+  function persist() { if (!Store.save(D)) showWarn(); pushWidget(); }
+  // Android: сводка текущего месяца для виджета на рабочем столе
+  function pushWidget() {
+    if (!Native.isNative) return;
+    const t = L(), s = S(), y = today.getFullYear(), m = today.getMonth();
+    const r = C.monthCalc(D.entries, y, m, s);
+    Native.updateWidget({
+      title: monthName(y, m) + ' ' + y,
+      cells: [
+        s.fixedEnabled ? [t.shiftsN, fmt(r.shifts)] : [t.hours, hp(r.dayH + r.nightH, r.dayOt + r.nightOt)],
+        [t.earned, fmt(r.earned)], [t.deductions, fmt(r.deduct)], [t.total, fmt(r.total)]
+      ]
+    });
+  }
+  function applyReminders(showResult) {
+    if (!Native.isNative) return;
+    const t = L();
+    Native.scheduleReminders(S().remind, t.remindTitle, t.remindBody).then(res => {
+      if (res === 'denied') toast(t.remindDenied);
+      else if (showResult && res === 'ok') toast(t.remindOk);
+    });
+  }
   function showWarn() { $('warn').innerHTML = '<div class="warn glass">' + esc(L().storageWarn) + '</div>'; }
   function toast(msg) {
     const el = document.createElement('div');
@@ -281,6 +303,9 @@
         <label class="set"><span>${t.perShiftPay}</span><input type="number" step="any" min="0" data-f="pay" value="${esc(s.fixed.pay)}"></label>
         <label class="set"><span>${t.otRate}</span><input type="number" step="any" min="0" data-f="otRate" value="${esc(s.fixed.otRate)}"></label>
         <p class="hint">${t.fixedNote}</p>` : ''}</div>
+      ${Native.isNative ? `<div class="sec"><h3>${t.remind}</h3>${tg('on', t.remindOn, s.remind.on, 'data-r')}
+        ${s.remind.on ? `<label class="set"><span>${t.remindTime}</span><input type="time" data-r="time" value="${esc(s.remind.time)}" style="width:auto"></label>
+        <div class="chips" style="margin-top:6px">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="chip${s.remind.days.includes(d) ? ' on' : ''}" data-rd="${d}" style="flex:1 0 12%;padding:0 4px">${cap(new Intl.DateTimeFormat(loc(), { weekday: 'short' }).format(new Date(2024, 0, d === 0 ? 7 : d)).replace('.', ''))}</button>`).join('')}</div>` : ''}</div>` : ''}
       <div class="sec"><h3>${t.extrasFields}</h3>${C.EXTRA_KEYS.map(k => tg(k, t[k], s.extras[k], 'data-x')).join('')}</div>
       <div class="sec"><h3>${t.currency}</h3>${tg('currencyEnabled', t.currencySection, s.currencyEnabled)}
       ${s.currencyEnabled ? sel('mainCurrency', t.mainCur, CURS.map(c => [c, c]), s.mainCurrency) + sel('otherCurrency', t.otherCur, CURS.map(c => [c, c]), s.otherCurrency) +
@@ -350,16 +375,19 @@
       name = fileStamp(exp.kind, rg) + '.png';
     }
     let canShare = false;
-    try { canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: blob.type })] })); } catch (e) { /* нет Web Share */ }
+    if (Native.isNative) canShare = true;
+    else try { canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: blob.type })] })); } catch (e) { /* нет Web Share */ }
     setOut({ type: kind, blob, name, text: kind === 'png' ? null : text, url: kind === 'png' ? URL.createObjectURL(blob) : null, canShare });
     drawExport();
   }
   async function shareOut() {
     const o = exp.out; if (!o) return;
+    if (Native.isNative) { try { await Native.shareFile(o.blob, o.name); } catch (e) { toast(L().fileErr); } return; }
     try { await navigator.share({ files: [new File([o.blob], o.name, { type: o.blob.type })], title: o.name }); } catch (e) { /* отменено */ }
   }
   function downloadOut() {
     const o = exp.out; if (!o) return;
+    if (Native.isNative) { Native.saveFile(o.blob, o.name).then(() => toast(L().savedDocs + ': ' + o.name), () => toast(L().fileErr)); return; }
     try {
       const url = URL.createObjectURL(o.blob), a = document.createElement('a');
       a.href = url; a.download = o.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000);
@@ -414,7 +442,7 @@
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && sheetKind) closeSheet(); });
 
   $('modal').addEventListener('click', ev => {
-    const el = ev.target.closest('[data-act],[data-shift],[data-type],[data-color],[data-cur],[data-ct],[data-yr],[data-mode],[data-step],[data-kind],[data-nav],[data-fmt],tr[data-m]');
+    const el = ev.target.closest('[data-act],[data-shift],[data-type],[data-color],[data-cur],[data-ct],[data-rd],[data-yr],[data-mode],[data-step],[data-kind],[data-nav],[data-fmt],tr[data-m]');
     if (!el) return;
     const a = el.dataset.act;
     if (a === 'scrim') { if (ev.target === el) closeSheet(); return; }
@@ -436,6 +464,11 @@
     }
     if (sheetKind === 'settings') {
       if (el.dataset.ct) { S().colors[el.dataset.ct] = el.dataset.c; persist(); render(); return drawSettings(); }
+      if (el.dataset.rd) {
+        const d = +el.dataset.rd, days = S().remind.days;
+        S().remind.days = days.includes(d) ? days.filter(x => x !== d) : days.concat(d);
+        persist(); applyReminders(false); return drawSettings();
+      }
       if (a === 'openExp') { exp.anchor = null; return drawExport(); }
     }
     if (sheetKind === 'exp') {
@@ -461,6 +494,10 @@
     if (el.id === 'imFile' && el.files[0]) { el.files[0].text().then(txt => { $('imTxt').value = txt; }); return; }
     if (sheetKind !== 'settings') return;
     if (el.dataset.x) { s.extras[el.dataset.x] = el.checked; }
+    else if (el.dataset.r) {
+      s.remind[el.dataset.r] = el.type === 'checkbox' ? el.checked : el.value;
+      persist(); drawSettings(); applyReminders(el.type === 'checkbox' && el.checked); return;
+    }
     else if (el.dataset.f) { s.fixed[el.dataset.f] = el.dataset.f === 'kind' ? el.value : el.value.trim(); }
     else if (el.dataset.s) {
       const k = el.dataset.s;
@@ -480,5 +517,6 @@
 
   if (!Store.load() && !Store.available) showWarn();
   render();
-  try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* окно без SW */ }
+  Store.restore().then(ok => { if (ok) { D = normalize(Store.load()); render(); } pushWidget(); });
+  try { if (!Native.isNative && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* окно без SW */ }
 }
